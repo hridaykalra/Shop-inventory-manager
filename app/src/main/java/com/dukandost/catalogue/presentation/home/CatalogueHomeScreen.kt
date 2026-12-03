@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
@@ -136,15 +137,8 @@ fun CatalogueHomeScreen(viewModel: CatalogueHomeViewModel = hiltViewModel()) {
                 },
                 title = {
                     Column {
-                        Text("Dukaan Saathi", fontWeight = FontWeight.Bold)
-                        Text(if (settingsOpen) "Catalogue settings" else "Your shop catalogue", style = MaterialTheme.typography.labelMedium)
-                    }
-                },
-                actions = {
-                    if (!settingsOpen) {
-                        Text("Edit", style = MaterialTheme.typography.labelMedium)
-                        Switch(checked = state.editMode, enabled = !backupState.busy, onCheckedChange = viewModel::setEditMode)
-                        Spacer(Modifier.width(8.dp))
+                        Text(if (settingsOpen) "Settings" else state.breadcrumbs.lastOrNull()?.name ?: "Dukaan Saathi", fontWeight = FontWeight.Bold)
+                        if (!settingsOpen) Text("Your shop catalogue", style = MaterialTheme.typography.labelMedium)
                     }
                 },
             )
@@ -167,11 +161,11 @@ fun CatalogueHomeScreen(viewModel: CatalogueHomeViewModel = hiltViewModel()) {
     ) { padding ->
         NavHost(navController = navController, startDestination = "catalogue", modifier = Modifier.fillMaxSize().padding(padding)) {
             composable("catalogue") {
-                Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                Column(Modifier.fillMaxSize()) {
             OutlinedTextField(
                 value = state.query,
                 onValueChange = viewModel::setQuery,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 placeholder = { Text("Search products, brands, or categories") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 singleLine = true,
@@ -180,22 +174,35 @@ fun CatalogueHomeScreen(viewModel: CatalogueHomeViewModel = hiltViewModel()) {
             if (state.error != null) {
                 Text(state.error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp))
             }
-            if (state.query.isBlank()) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                    Text("Categories", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.weight(1f))
-                    if (state.editMode) TextButton(onClick = { addingCategory = true }) { Text("+ Add") }
-                }
-                if (state.breadcrumbs.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        item { TextButton(onClick = { viewModel.openCategory(null) }) { Text("All") } }
-                        items(state.breadcrumbs) { category ->
-                            TextButton(onClick = { viewModel.openCategory(category.id) }) { Text(category.name) }
+            Row(Modifier.fillMaxSize()) {
+                if (state.query.isBlank()) {
+                    Column(Modifier.width(92.dp).fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .35f))) {
+                        if (state.editMode) TextButton(onClick = { addingCategory = true }, modifier = Modifier.fillMaxWidth()) { Text("+ Add") }
+                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            item(key = "all") { SidebarCategory("All", selected = state.selectedCategoryId == null, image = null) { viewModel.openCategory(null) } }
+                            items(state.allCategories.filter { !it.hidden || state.editMode }, key = { it.id }) { category ->
+                                SidebarCategory(category.name, selected = category.id == state.selectedCategoryId, image = category.imagePath, level = categoryDepth(category.id, state.allCategories)) { viewModel.openCategory(category.id) }
+                            }
                         }
                     }
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(state.categories, key = { it.id }) { category ->
+                Column(Modifier.weight(1f).fillMaxSize().padding(horizontal = 10.dp)) {
+                    if (state.query.isBlank() && state.breadcrumbs.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            item { TextButton(onClick = { viewModel.openCategory(null) }) { Text("All") } }
+                            items(state.breadcrumbs) { category -> TextButton(onClick = { viewModel.openCategory(category.id) }) { Text(category.name) } }
+                        }
+                    }
+                    if (state.editMode && state.query.isBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Categories", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { addingCategory = true }) { Text("+ Add") }
+                        }
+                    }
+                    if (state.query.isBlank() && state.categories.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(state.categories, key = { "sub-${it.id}" }) { category ->
                         CategoryNavItem(
                             category = category,
                             canEdit = state.editMode,
@@ -224,7 +231,7 @@ fun CatalogueHomeScreen(viewModel: CatalogueHomeViewModel = hiltViewModel()) {
                 EmptyCatalogue(onAddCategory = { addingCategory = true }, canEdit = state.editMode)
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 156.dp),
+                    columns = GridCells.Fixed(2),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.weight(1f),
@@ -252,11 +259,15 @@ fun CatalogueHomeScreen(viewModel: CatalogueHomeViewModel = hiltViewModel()) {
                 if (products.loadState.append is LoadState.Error) TextButton(onClick = products::retry) { Text("Couldn't load more. Retry") }
             }
                 }
+                }
+            }
             }
             composable("settings") {
                 Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                     BackupSettingsScreen(
                         state = backupState,
+                        editMode = state.editMode,
+                        onEditModeChange = viewModel::setEditMode,
                         onExport = { exportPicker.launch("dukaan-saathi-backup.zip") },
                         onRestore = { restorePicker.launch(arrayOf("application/zip", "application/octet-stream")) },
                     )
@@ -334,11 +345,22 @@ fun CatalogueHomeScreen(viewModel: CatalogueHomeViewModel = hiltViewModel()) {
 @Composable
 private fun BackupSettingsScreen(
     state: BackupUiState,
+    editMode: Boolean,
+    onEditModeChange: (Boolean) -> Unit,
     onExport: () -> Unit,
     onRestore: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Card(shape = RoundedCornerShape(18.dp)) {
+            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Edit Mode · ${if (editMode) "ON" else "OFF"}", fontWeight = FontWeight.SemiBold)
+                    Text("Turn on to add, change, or remove products and categories.", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked = editMode, enabled = !state.busy, onCheckedChange = onEditModeChange)
+            }
+        }
         Text("Your catalogue stays on this device unless you choose to create or restore a backup.")
         Text("Catalogue backup", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Text("Export products, categories, price history, aliases, and photos to one portable ZIP file. Restore replaces the full catalogue after validation.")
@@ -352,6 +374,22 @@ private fun BackupSettingsScreen(
         }
         state.message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+@Composable
+private fun SidebarCategory(name: String, selected: Boolean, image: String?, level: Int = 0, onClick: () -> Unit) {
+    val context = LocalContext.current
+    Column(
+        Modifier.fillMaxWidth().padding(start = (level * 4).dp).background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = .12f) else MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 10.dp, horizontal = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (image != null) AsyncImage(
+            model = java.io.File(context.filesDir, "product-images/${java.io.File(image).name}"),
+            contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.size(46.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(50.dp)),
+        ) else Icon(Icons.Rounded.Category, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(46.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(50.dp)).padding(11.dp))
+        Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 2, color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
     }
 }
 
@@ -507,6 +545,18 @@ private fun subtreeIds(root: String, categories: List<CategoryEntity>): Set<Stri
     return seen
 }
 
+private fun categoryDepth(id: String, categories: List<CategoryEntity>): Int {
+    val byId = categories.associateBy { it.id }
+    var depth = 0
+    var current = byId[id]
+    val visited = mutableSetOf<String>()
+    while (current?.parentId != null && visited.add(current.id)) {
+        depth++
+        current = byId[current.parentId]
+    }
+    return depth.coerceAtMost(5)
+}
+
 private fun categoryPath(category: CategoryEntity, byId: Map<String, CategoryEntity>): String {
     val names = mutableListOf<String>()
     val visited = mutableSetOf<String>()
@@ -564,6 +614,8 @@ private fun ProductDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Product name") }, singleLine = true)
                 OutlinedTextField(price, { price = it }, label = { Text("Price (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                val isNewProduct = product.name.isBlank()
+                if (!isNewProduct) {
                 OutlinedTextField(description, { description = it }, label = { Text("Description (optional)") })
                 OutlinedTextField(notes, { notes = it }, label = { Text("Private notes (optional)") })
                 OutlinedTextField(brand, { brand = it }, label = { Text("Brand (optional)") }, singleLine = true)
@@ -578,19 +630,18 @@ private fun ProductDialog(
                     Text("Favorite", modifier = Modifier.weight(1f))
                     Switch(checked = favorite, onCheckedChange = { favorite = it })
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
-                        Text(if (imagePath == null) "Choose photo" else "Replace photo")
-                    }
-                    if (imagePath != null) TextButton(onClick = { if (imagePath != product.imagePath) onDiscardPhoto(imagePath); imagePath = null }) { Text("Remove") }
                 }
-                imagePath?.let { path -> AsyncImage(
-                    model = java.io.File(context.filesDir, "product-images/${java.io.File(path).name}"),
-                    contentDescription = "Product photo preview",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().height(120.dp),
-                ) }
-                ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+                Box(Modifier.fillMaxWidth().height(150.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)).clickable { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, contentAlignment = Alignment.Center) {
+                    if (imagePath != null) AsyncImage(
+                        model = java.io.File(context.filesDir, "product-images/${java.io.File(imagePath!!).name}"),
+                        contentDescription = "Product photo preview", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                    ) else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text("Tap to choose a product photo")
+                    }
+                }
+                if (imagePath != null) TextButton(onClick = { if (imagePath != product.imagePath) onDiscardPhoto(imagePath); imagePath = null }) { Text("Remove photo") }
+                if (!isNewProduct) ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
                     OutlinedTextField(
                         value = if (expanded) categoryQuery else selectedCategory?.name.orEmpty(),
                         onValueChange = { categoryQuery = it; expanded = true },

@@ -66,7 +66,9 @@ class CatalogueHomeViewModel @Inject constructor(
     val backupState: StateFlow<BackupUiState> = mutableBackupState.asStateFlow()
     private var preparedRestore: PreparedCatalogueRestore? = null
     private val base = combine(repository.observeAllCategories(), query) { categories, typed -> CatalogueBase(categories, typed) }
-    val pagedProducts = combine(selectedCategory, query.debounce(250)) { categoryId, typed -> categoryId to typed.trim() }
+    val pagedProducts = combine(selectedCategory, query.debounce(250)) { categoryId, typed ->
+        (if (typed.isBlank()) categoryId else null) to typed.trim()
+    }
         .distinctUntilChanged()
         .flatMapLatest { (categoryId, typed) -> repository.pagedProducts(categoryId, typed) }
 
