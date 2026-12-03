@@ -22,3 +22,9 @@ Requirements: JDK 17 and Android SDK Platform 36. The included Gradle wrapper us
 ```
 
 The debug and minified release builds have been verified. Four instrumentation tests passed on an Android 36 emulator. There are currently no JVM unit-test sources. The release APK is unsigned; configure a publisher-owned signing key before distribution.
+
+## Installable APK
+
+[Download Dukaan Saathi v1.0.0 for testing](releases/Dukaan-Saathi-v1.0.0-debug.apk). It is signed with Android's debug key and supports Android 8.0 (API 26) and newer. Install it with `adb install releases/Dukaan-Saathi-v1.0.0-debug.apk` or transfer it to an Android device and open it. This debug APK is for testing and sharing; it is not signed for Google Play.
+
+When updating the app, increment `versionCode` and `versionName` in `app/build.gradle.kts`, rebuild with `./gradlew assembleDebug`, replace the APK in `releases/`, then commit and push the source and APK together.
