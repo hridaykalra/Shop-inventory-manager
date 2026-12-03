@@ -2,7 +2,6 @@ package com.dukandost.catalogue
 
 import android.content.Context
 import android.graphics.Bitmap
-import java.io.File
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -51,13 +50,11 @@ class CatalogueBackupRestoreTest {
     }
 
     @Test fun managedProductPhotoSurvivesBackupRestoreAndStoreRecreation() = runBlocking {
-        val imagePath = "test-${java.util.UUID.randomUUID()}.jpg"
-        val sourceFile = File(context.filesDir, "product-images/$imagePath").apply { parentFile?.mkdirs() }
         val bitmap = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
-        sourceFile.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 100, it) }
-        bitmap.recycle()
-
         val images = ProductImageStore(context)
+        val imagePath = images.importBitmap(bitmap)
+        bitmap.recycle()
+        val sourceFile = requireNotNull(images.file(imagePath))
         val source = Room.inMemoryDatabaseBuilder(context, CatalogueDatabase::class.java).allowMainThreadQueries().build()
         val sourceRepo = RoomCatalogueRepository(source, EditMode().apply { setEnabled(true) })
         try {

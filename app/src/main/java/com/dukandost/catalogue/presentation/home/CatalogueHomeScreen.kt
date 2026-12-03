@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
@@ -78,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import android.graphics.Bitmap
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
@@ -90,6 +92,7 @@ import com.dukandost.catalogue.data.database.CategoryEntity
 import com.dukandost.catalogue.data.database.ProductEntity
 import com.dukandost.catalogue.data.database.PriceHistoryEntity
 import com.dukandost.catalogue.domain.CategoryDeletionStrategy
+import com.dukandost.catalogue.presentation.theme.AppThemeMode
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.NumberFormat
@@ -103,6 +106,7 @@ fun CatalogueHomeScreen(viewModel: CatalogueHomeViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val products = viewModel.pagedProducts.collectAsLazyPagingItems()
     val backupState by viewModel.backupState.collectAsStateWithLifecycle()
+    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     val currentEntry by navController.currentBackStackEntryAsState()
     val settingsOpen = currentEntry?.destination?.route == "settings"
@@ -154,8 +158,12 @@ fun CatalogueHomeScreen(viewModel: CatalogueHomeViewModel = hiltViewModel()) {
         },
         bottomBar = {
             NavigationBar {
-                NavigationBarItem(selected = !settingsOpen, onClick = { navController.navigate("catalogue") { launchSingleTop = true; popUpTo("catalogue") { saveState = true }; restoreState = true } }, icon = { Icon(Icons.Rounded.Home, contentDescription = null) }, label = { Text("Catalogue") })
-                NavigationBarItem(selected = settingsOpen, onClick = { navController.navigate("settings") { launchSingleTop = true } }, icon = { Icon(Icons.Rounded.Settings, contentDescription = null) }, label = { Text("Settings") })
+                NavigationBarItem(selected = !settingsOpen, onClick = {
+                    if (settingsOpen && !navController.popBackStack("catalogue", inclusive = false)) navController.navigate("catalogue") { launchSingleTop = true }
+                }, icon = { Icon(Icons.Rounded.Home, contentDescription = null) }, label = { Text("Catalogue") })
+                NavigationBarItem(selected = settingsOpen, onClick = {
+                    if (!settingsOpen) navController.navigate("settings") { launchSingleTop = true }
+                }, icon = { Icon(Icons.Rounded.Settings, contentDescription = null) }, label = { Text("Settings") })
             }
         },
     ) { padding ->
@@ -166,7 +174,7 @@ fun CatalogueHomeScreen(viewModel: CatalogueHomeViewModel = hiltViewModel()) {
                 value = state.query,
                 onValueChange = viewModel::setQuery,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                placeholder = { Text("Search products, brands, or categories") },
+                placeholder = { Text("Search") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 singleLine = true,
                 shape = RoundedCornerShape(18.dp),
@@ -263,11 +271,13 @@ fun CatalogueHomeScreen(viewModel: CatalogueHomeViewModel = hiltViewModel()) {
             }
             }
             composable("settings") {
-                Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
                     BackupSettingsScreen(
                         state = backupState,
                         editMode = state.editMode,
                         onEditModeChange = viewModel::setEditMode,
+                        themeMode = themeMode,
+                        onThemeModeChange = viewModel::setThemeMode,
                         onExport = { exportPicker.launch("dukaan-saathi-backup.zip") },
                         onRestore = { restorePicker.launch(arrayOf("application/zip", "application/octet-stream")) },
                     )
@@ -306,6 +316,7 @@ fun CatalogueHomeScreen(viewModel: CatalogueHomeViewModel = hiltViewModel()) {
         onSave = { updated, aliases -> viewModel.saveProduct(updated, aliases); editingProduct = null },
         onDelete = { viewModel.deleteProduct(product.id); editingProduct = null },
         onImportPhoto = viewModel::importImage,
+        onImportBitmap = viewModel::importBitmap,
         onLoadAliases = viewModel::loadAliases,
         onDiscardPhoto = viewModel::discardImage,
     ) }
@@ -347,6 +358,8 @@ private fun BackupSettingsScreen(
     state: BackupUiState,
     editMode: Boolean,
     onEditModeChange: (Boolean) -> Unit,
+    themeMode: AppThemeMode,
+    onThemeModeChange: (AppThemeMode) -> Unit,
     onExport: () -> Unit,
     onRestore: () -> Unit,
 ) {
@@ -359,6 +372,18 @@ private fun BackupSettingsScreen(
                     Text("Turn on to add, change, or remove products and categories.", style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(checked = editMode, enabled = !state.busy, onCheckedChange = onEditModeChange)
+            }
+        }
+        Text("Appearance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Column {
+            AppThemeMode.entries.forEach { mode ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { onThemeModeChange(mode) }.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    androidx.compose.material3.RadioButton(selected = themeMode == mode, onClick = { onThemeModeChange(mode) })
+                    Text(when (mode) { AppThemeMode.SYSTEM -> "System default"; AppThemeMode.LIGHT -> "Light mode"; AppThemeMode.DARK -> "Dark mode" })
+                }
             }
         }
         Text("Your catalogue stays on this device unless you choose to create or restore a backup.")
@@ -577,6 +602,7 @@ private fun ProductDialog(
     onSave: (ProductEntity, List<String>) -> Unit,
     onDelete: () -> Unit,
     onImportPhoto: (Uri, (String?) -> Unit) -> Unit,
+    onImportBitmap: (Bitmap, (String?) -> Unit) -> Unit,
     onLoadAliases: (String, (List<String>) -> Unit) -> Unit,
     onDiscardPhoto: (String?) -> Unit,
 ) {
@@ -596,15 +622,22 @@ private fun ProductDialog(
     var expanded by remember { mutableStateOf(false) }
     var categoryQuery by remember { mutableStateOf("") }
     var imagePath by remember(product.id) { mutableStateOf(product.imagePath) }
+    var photoError by remember(product.id) { mutableStateOf<String?>(null) }
     var favorite by remember(product.id) { mutableStateOf(product.favorite) }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) onImportPhoto(uri) { path ->
-            if (path != null) {
-                if (imagePath != product.imagePath) onDiscardPhoto(imagePath)
-                imagePath = path
-            }
+    val acceptPhoto: (String?) -> Unit = { path ->
+        if (path == null) photoError = "Couldn't save the photo. Please try again."
+        else {
+            photoError = null
+            if (imagePath != product.imagePath) onDiscardPhoto(imagePath)
+            imagePath = path
         }
+    }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) onImportPhoto(uri, acceptPhoto)
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
+        if (bitmap != null) onImportBitmap(bitmap, acceptPhoto)
     }
     LaunchedEffect(product.id) { onLoadAliases(product.id) { aliasesText = it.joinToString("\n"); aliasesLoaded = true } }
     AlertDialog(
@@ -640,6 +673,17 @@ private fun ProductDialog(
                         Text("Tap to choose a product photo")
                     }
                 }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    TextButton(onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                        Icon(Icons.Rounded.Add, contentDescription = null)
+                        Text(" Choose photo")
+                    }
+                    TextButton(onClick = { camera.launch(null) }) {
+                        Icon(Icons.Rounded.PhotoCamera, contentDescription = null)
+                        Text(" Take photo")
+                    }
+                }
+                photoError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 if (imagePath != null) TextButton(onClick = { if (imagePath != product.imagePath) onDiscardPhoto(imagePath); imagePath = null }) { Text("Remove photo") }
                 if (!isNewProduct) ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
                     OutlinedTextField(

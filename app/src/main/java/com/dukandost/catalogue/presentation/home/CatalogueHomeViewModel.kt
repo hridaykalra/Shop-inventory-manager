@@ -1,6 +1,7 @@
 package com.dukandost.catalogue.presentation.home
 
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.net.Uri
@@ -13,6 +14,8 @@ import com.dukandost.catalogue.data.database.ProductEntity
 import com.dukandost.catalogue.data.database.PriceHistoryEntity
 import com.dukandost.catalogue.domain.CatalogueRepository
 import com.dukandost.catalogue.domain.EditMode
+import com.dukandost.catalogue.presentation.theme.AppThemeMode
+import com.dukandost.catalogue.presentation.theme.ThemeSettings
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -57,6 +60,7 @@ class CatalogueHomeViewModel @Inject constructor(
     private val editMode: EditMode,
     private val imageStore: ProductImageStore,
     private val backupService: CatalogueBackupService,
+    private val themeSettings: ThemeSettings,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
     private val query = MutableStateFlow("")
@@ -64,6 +68,7 @@ class CatalogueHomeViewModel @Inject constructor(
     private val error = MutableStateFlow<String?>(null)
     private val mutableBackupState = MutableStateFlow(BackupUiState())
     val backupState: StateFlow<BackupUiState> = mutableBackupState.asStateFlow()
+    val themeMode: StateFlow<AppThemeMode> = themeSettings.mode.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppThemeMode.SYSTEM)
     private var preparedRestore: PreparedCatalogueRestore? = null
     private val base = combine(repository.observeAllCategories(), query) { categories, typed -> CatalogueBase(categories, typed) }
     val pagedProducts = combine(selectedCategory, query.debounce(250)) { categoryId, typed ->
@@ -103,6 +108,7 @@ class CatalogueHomeViewModel @Inject constructor(
     fun setQuery(value: String) { query.value = value }
     fun openCategory(id: String?) { query.value = ""; selectedCategory.value = id }
     fun setEditMode(enabled: Boolean) { editMode.setEnabled(enabled) }
+    fun setThemeMode(mode: AppThemeMode) { viewModelScope.launch { themeSettings.setMode(mode) } }
     fun clearError() { error.value = null }
 
     fun exportBackup(uri: Uri) {
@@ -196,6 +202,14 @@ class CatalogueHomeViewModel @Inject constructor(
         viewModelScope.launch {
             val result = runCatching { imageStore.importImage(uri) }
             if (result.isFailure) error.value = result.exceptionOrNull()?.message ?: "Couldn't import photo."
+            onComplete(result.getOrNull())
+        }
+    }
+
+    fun importBitmap(bitmap: Bitmap, onComplete: (String?) -> Unit) {
+        viewModelScope.launch {
+            val result = runCatching { imageStore.importBitmap(bitmap) }
+            if (result.isFailure) error.value = result.exceptionOrNull()?.message ?: "Couldn't save the camera photo."
             onComplete(result.getOrNull())
         }
     }

@@ -49,6 +49,22 @@ class ProductImageStore @Inject constructor(@ApplicationContext private val cont
         }
     }
 
+    suspend fun importBitmap(bitmap: Bitmap): String = withContext(Dispatchers.IO) {
+        directory.mkdirs()
+        val name = "${UUID.randomUUID()}.jpg"
+        val temporary = File(directory, "$name.part")
+        val destination = File(directory, name)
+        try {
+            temporary.outputStream().buffered().use { output ->
+                check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)) { "Couldn't save the camera photo." }
+            }
+            check(temporary.renameTo(destination)) { "Couldn't save the camera photo." }
+            name
+        } finally {
+            temporary.delete()
+        }
+    }
+
     suspend fun delete(relativeName: String?) = withContext(Dispatchers.IO) {
         exclusive { deleteLocked(relativeName) }
     }

@@ -57,6 +57,7 @@ interface CatalogueDao {
             WHERE (:selectedCategoryId IS NULL AND parentId IS NULL) OR id = :selectedCategoryId
             UNION ALL
             SELECT c.id FROM categories c JOIN selected_tree s ON c.parentId = s.id
+            WHERE :selectedCategoryId IS NULL
         ),
         matched_categories(id) AS (
             SELECT id FROM categories WHERE :query != '' AND name LIKE '%' || :query || '%' COLLATE NOCASE

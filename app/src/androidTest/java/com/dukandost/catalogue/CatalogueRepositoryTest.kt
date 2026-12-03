@@ -9,6 +9,7 @@ import com.dukandost.catalogue.data.database.ProductEntity
 import com.dukandost.catalogue.data.repository.RoomCatalogueRepository
 import com.dukandost.catalogue.domain.CategoryDeletionStrategy
 import com.dukandost.catalogue.domain.EditMode
+import androidx.paging.PagingSource
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -63,5 +64,30 @@ class CatalogueRepositoryTest {
         assertTrue(database.catalogueDao().category(root.id) == null)
         assertEquals(destination.id, database.catalogueDao().allProducts().single().categoryId)
         assertEquals(destination.id, database.catalogueDao().category(child.id)?.parentId)
+    }
+
+    @Test fun categoryProductPagesDoNotIncludeSiblingOrChildCategoryProducts() = runBlocking {
+        editMode.setEnabled(true)
+        val groceries = repository.createCategory("Groceries")
+        val rice = repository.createCategory("Rice", groceries.id)
+        val household = repository.createCategory("Household")
+        val groceriesProduct = ProductEntity(name = "Lentils", priceMinor = 100, categoryId = groceries.id)
+        val riceProduct = ProductEntity(name = "Basmati", priceMinor = 200, categoryId = rice.id)
+        val householdProduct = ProductEntity(name = "Soap", priceMinor = 300, categoryId = household.id)
+        repository.createProduct(groceriesProduct)
+        repository.createProduct(riceProduct)
+        repository.createProduct(householdProduct)
+
+        suspend fun productsFor(categoryId: String?): List<ProductEntity> {
+            val result = database.catalogueDao().pageProducts(categoryId, "").load(
+                PagingSource.LoadParams.Refresh(key = null, loadSize = 20, placeholdersEnabled = false),
+            )
+            return (result as PagingSource.LoadResult.Page).data
+        }
+
+        assertEquals(listOf(groceriesProduct.id), productsFor(groceries.id).map { it.id })
+        assertEquals(listOf(riceProduct.id), productsFor(rice.id).map { it.id })
+        assertEquals(listOf(householdProduct.id), productsFor(household.id).map { it.id })
+        assertEquals(setOf(groceriesProduct.id, riceProduct.id, householdProduct.id), productsFor(null).map { it.id }.toSet())
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -24,18 +25,22 @@ import androidx.compose.ui.unit.dp
 import com.dukandost.catalogue.backup.CatalogueBackupService
 import com.dukandost.catalogue.presentation.home.CatalogueHomeScreen
 import com.dukandost.catalogue.presentation.theme.DukanDostTheme
+import com.dukandost.catalogue.presentation.theme.AppThemeMode
+import com.dukandost.catalogue.presentation.theme.ThemeSettings
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     @Inject lateinit var backupService: CatalogueBackupService
+    @Inject lateinit var themeSettings: ThemeSettings
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         setContent {
-            DukanDostTheme {
+            val themeMode by themeSettings.mode.collectAsState(initial = AppThemeMode.SYSTEM)
+            DukanDostTheme(themeMode) {
                 Surface(modifier = Modifier.fillMaxSize()) { RecoveryGate(backupService) }
             }
         }

@@ -20,6 +20,11 @@ private val Light = lightColorScheme(
 private val Dark = darkColorScheme(primary = Color(0xFF83D2A9), secondary = Saffron)
 
 @Composable
-fun DukanDostTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
+fun DukanDostTheme(mode: AppThemeMode, content: @Composable () -> Unit) {
+    val dark = when (mode) {
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+    }
+    MaterialTheme(colorScheme = if (dark) Dark else Light, content = content)
 }
