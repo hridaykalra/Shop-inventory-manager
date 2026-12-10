@@ -12,8 +12,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +30,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -36,6 +37,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Inventory2
@@ -46,7 +48,6 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -94,7 +95,6 @@ import com.dukandost.catalogue.data.database.PriceHistoryEntity
 import com.dukandost.catalogue.domain.CategoryDeletionStrategy
 import com.dukandost.catalogue.presentation.theme.AppThemeMode
 import java.math.BigDecimal
-import java.math.RoundingMode
 import java.text.NumberFormat
 import java.text.DateFormat
 import java.util.Date
@@ -110,6 +110,7 @@ fun CatalogueHomeScreen(viewModel: CatalogueHomeViewModel = hiltViewModel()) {
     val navController = rememberNavController()
     val currentEntry by navController.currentBackStackEntryAsState()
     val settingsOpen = currentEntry?.destination?.route == "settings"
+    var choosingProductCategory by remember { mutableStateOf(false) }
     var addingCategory by remember { mutableStateOf(false) }
     var editingProduct by remember { mutableStateOf<ProductEntity?>(null) }
     var detailsProduct by remember { mutableStateOf<ProductEntity?>(null) }
@@ -117,10 +118,12 @@ fun CatalogueHomeScreen(viewModel: CatalogueHomeViewModel = hiltViewModel()) {
     var renamingCategory by remember { mutableStateOf<CategoryEntity?>(null) }
     var movingCategory by remember { mutableStateOf<CategoryEntity?>(null) }
     var deletingCategory by remember { mutableStateOf<CategoryEntity?>(null) }
+    var removingProduct by remember { mutableStateOf<ProductEntity?>(null) }
     var productPriceHistory by remember { mutableStateOf<List<PriceHistoryEntity>>(emptyList()) }
-    val categoryNames = remember(state.allCategories) { state.allCategories.associate { it.id to it.name } }
-    BackHandler(enabled = !settingsOpen && state.selectedCategoryId != null) {
-        viewModel.openCategory(state.breadcrumbs.dropLast(1).lastOrNull()?.id)
+    val categoriesById = remember(state.allCategories) { state.allCategories.associateBy { it.id } }
+    BackHandler(enabled = !settingsOpen && (state.query.isNotEmpty() || state.selectedCategoryId != null)) {
+        if (state.query.isNotEmpty()) viewModel.setQuery("")
+        else viewModel.openCategory(state.breadcrumbs.dropLast(1).lastOrNull()?.id)
     }
     val exportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) viewModel.exportBackup(uri)
@@ -148,11 +151,15 @@ fun CatalogueHomeScreen(viewModel: CatalogueHomeViewModel = hiltViewModel()) {
             )
         },
         floatingActionButton = {
-            if (state.editMode && !settingsOpen) {
+            if (state.editMode && !settingsOpen && state.allCategories.isNotEmpty()) {
                 ExtendedFloatingActionButton(
-                    onClick = { if (state.allCategories.isEmpty()) addingCategory = true else editingProduct = ProductEntity(name = "", priceMinor = 0, categoryId = state.selectedCategoryId ?: state.allCategories.first().id) },
+                    onClick = {
+                        val categoryId = state.selectedCategoryId ?: state.allCategories.singleOrNull()?.id
+                        if (categoryId == null) choosingProductCategory = true
+                        else editingProduct = ProductEntity(name = "", priceMinor = 0, categoryId = categoryId)
+                    },
                     icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                    text = { Text(if (state.allCategories.isEmpty()) "Add category" else "Add product") },
+                    text = { Text("Add product") },
                 )
             }
         },
@@ -170,105 +177,96 @@ fun CatalogueHomeScreen(viewModel: CatalogueHomeViewModel = hiltViewModel()) {
         NavHost(navController = navController, startDestination = "catalogue", modifier = Modifier.fillMaxSize().padding(padding)) {
             composable("catalogue") {
                 Column(Modifier.fillMaxSize()) {
-            OutlinedTextField(
-                value = state.query,
-                onValueChange = viewModel::setQuery,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                placeholder = { Text("Search") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(18.dp),
-            )
-            if (state.error != null) {
-                Text(state.error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp))
-            }
-            Row(Modifier.fillMaxSize()) {
-                if (state.query.isBlank()) {
-                    Column(Modifier.width(92.dp).fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .35f))) {
-                        if (state.editMode) TextButton(onClick = { addingCategory = true }, modifier = Modifier.fillMaxWidth()) { Text("+ Add") }
-                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            item(key = "all") { SidebarCategory("All", selected = state.selectedCategoryId == null, image = null) { viewModel.openCategory(null) } }
-                            items(state.allCategories.filter { !it.hidden || state.editMode }, key = { it.id }) { category ->
-                                SidebarCategory(category.name, selected = category.id == state.selectedCategoryId, image = category.imagePath, level = categoryDepth(category.id, state.allCategories)) { viewModel.openCategory(category.id) }
+                    OutlinedTextField(
+                        value = state.query,
+                        onValueChange = viewModel::setQuery,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        placeholder = { Text("Search") },
+                        trailingIcon = {
+                            if (state.query.isNotEmpty()) IconButton(onClick = { viewModel.setQuery("") }) {
+                                Icon(androidx.compose.material.icons.Icons.Rounded.Close, contentDescription = "Clear search")
+                            }
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(18.dp),
+                    )
+                    if (state.error != null) {
+                        Text(state.error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 8.dp))
+                    }
+                    Row(Modifier.fillMaxSize()) {
+                        if (state.query.isBlank()) {
+                            Column(Modifier.width(92.dp).fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .35f))) {
+                                if (state.editMode) TextButton(onClick = { addingCategory = true }, modifier = Modifier.fillMaxWidth()) { Text("+ Add") }
+                                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    item(key = "all") { SidebarCategory("All", selected = state.selectedCategoryId == null, image = null) { viewModel.openCategory(null) } }
+                                    items(state.allCategories.filter { !it.hidden || state.editMode }, key = { it.id }) { category ->
+                                        CategoryNavItem(
+                                            category = category,
+                                            selected = category.id == state.selectedCategoryId,
+                                            level = categoryDepth(category.id, categoriesById),
+                                            canEdit = state.editMode,
+                                            onOpen = { viewModel.openCategory(category.id) },
+                                            onRename = { renamingCategory = category },
+                                            onHide = { viewModel.setCategoryHidden(category.id, !category.hidden) },
+                                            onMoveUp = { viewModel.reorderCategory(category.id, -1) },
+                                            onMoveDown = { viewModel.reorderCategory(category.id, 1) },
+                                            onMove = { movingCategory = category },
+                                            onDelete = { deletingCategory = category },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Column(Modifier.weight(1f).fillMaxSize().padding(horizontal = 10.dp)) {
+                            Text(
+                                if (state.query.isNotBlank()) "Search results" else if (state.selectedCategoryId == null) "All products" else "Products",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
+                            )
+                            if (products.itemCount == 0 && products.loadState.refresh is LoadState.Loading) {
+                                androidx.compose.material3.CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally).padding(24.dp))
+                            } else if (products.itemCount == 0 && products.loadState.refresh is LoadState.Error) {
+                                Text("Catalogue couldn't be loaded. Check your device storage and try again.", color = MaterialTheme.colorScheme.error)
+                            } else if (products.itemCount == 0) {
+                                if (state.query.isNotBlank()) {
+                                    Text("No matching products", style = MaterialTheme.typography.titleMedium)
+                                    Text("Try another name, brand, or category.")
+                                } else EmptyCatalogue(canEdit = state.editMode, hasCategories = state.allCategories.isNotEmpty())
+                            } else {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(2),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    items(
+                                        count = products.itemCount,
+                                        key = { index -> products.peek(index)?.id ?: "pending-$index" },
+                                    ) { index ->
+                                        products[index]?.let { product ->
+                                            ProductCard(
+                                                product = product,
+                                                categoryName = categoriesById[product.categoryId]?.name.orEmpty(),
+                                                onClick = {
+                                                    if (state.editMode) editingProduct = product
+                                                    else {
+                                                        detailsProduct = product
+                                                        viewModel.loadPriceHistory(product.id) { productPriceHistory = it }
+                                                    }
+                                                },
+                                                onPhotoClick = { if (product.imagePath != null) viewingPhoto = product },
+                                                onLongClick = if (state.editMode) ({ removingProduct = product }) else null,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (products.loadState.append is LoadState.Error) TextButton(onClick = products::retry) { Text("Couldn't load more. Retry") }
                             }
                         }
                     }
                 }
-                Column(Modifier.weight(1f).fillMaxSize().padding(horizontal = 10.dp)) {
-                    if (state.query.isBlank() && state.breadcrumbs.isNotEmpty()) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            item { TextButton(onClick = { viewModel.openCategory(null) }) { Text("All") } }
-                            items(state.breadcrumbs) { category -> TextButton(onClick = { viewModel.openCategory(category.id) }) { Text(category.name) } }
-                        }
-                    }
-                    if (state.editMode && state.query.isBlank()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Categories", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.weight(1f))
-                            TextButton(onClick = { addingCategory = true }) { Text("+ Add") }
-                        }
-                    }
-                    if (state.query.isBlank() && state.categories.isNotEmpty()) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(state.categories, key = { "sub-${it.id}" }) { category ->
-                        CategoryNavItem(
-                            category = category,
-                            canEdit = state.editMode,
-                            onOpen = { viewModel.openCategory(category.id) },
-                            onRename = { renamingCategory = category },
-                            onHide = { viewModel.setCategoryHidden(category.id, !category.hidden) },
-                            onMoveUp = { viewModel.reorderCategory(category.id, -1) },
-                            onMoveDown = { viewModel.reorderCategory(category.id, 1) },
-                            onMove = { movingCategory = category },
-                            onDelete = { deletingCategory = category },
-                        )
-                    }
-                }
-            }
-            Text(
-                if (state.query.isNotBlank()) "Search results" else if (state.selectedCategoryId == null) "All products" else "Products",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
-            )
-            if (products.itemCount == 0 && products.loadState.refresh is LoadState.Loading) {
-                androidx.compose.material3.CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally).padding(24.dp))
-            } else if (products.itemCount == 0 && products.loadState.refresh is LoadState.Error) {
-                Text("Catalogue couldn't be loaded. Check your device storage and try again.", color = MaterialTheme.colorScheme.error)
-            } else if (products.itemCount == 0) {
-                EmptyCatalogue(onAddCategory = { addingCategory = true }, canEdit = state.editMode)
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    items(
-                        count = products.itemCount,
-                        key = { index -> products.peek(index)?.id ?: "pending-$index" },
-                    ) { index ->
-                        products[index]?.let { product ->
-                            ProductCard(
-                                product = product,
-                                categoryName = categoryNames[product.categoryId].orEmpty(),
-                                onClick = {
-                                    if (state.editMode) editingProduct = product
-                                    else {
-                                        detailsProduct = product
-                                        viewModel.loadPriceHistory(product.id) { productPriceHistory = it }
-                                    }
-                                },
-                                onPhotoClick = { if (product.imagePath != null) viewingPhoto = product },
-                            )
-                        }
-                    }
-                }
-                if (products.loadState.append is LoadState.Error) TextButton(onClick = products::retry) { Text("Couldn't load more. Retry") }
-            }
-                }
-                }
-            }
             }
             composable("settings") {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
@@ -286,6 +284,22 @@ fun CatalogueHomeScreen(viewModel: CatalogueHomeViewModel = hiltViewModel()) {
         }
     }
 
+    if (choosingProductCategory) AlertDialog(
+        onDismissRequest = { choosingProductCategory = false },
+        title = { Text("Add product to…") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                items(state.allCategories, key = { it.id }) { category ->
+                    TextButton(onClick = {
+                        choosingProductCategory = false
+                        editingProduct = ProductEntity(name = "", priceMinor = 0, categoryId = category.id)
+                    }) { Text(categoryPath(category, categoriesById)) }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = { choosingProductCategory = false }) { Text("Cancel") } },
+    )
     if (addingCategory) CategoryDialog(
         onDismiss = { addingCategory = false },
         onSave = { name -> viewModel.createCategory(name, state.selectedCategoryId); addingCategory = false },
@@ -320,6 +334,13 @@ fun CatalogueHomeScreen(viewModel: CatalogueHomeViewModel = hiltViewModel()) {
         onLoadAliases = viewModel::loadAliases,
         onDiscardPhoto = viewModel::discardImage,
     ) }
+    removingProduct?.let { product -> AlertDialog(
+        onDismissRequest = { removingProduct = null },
+        title = { Text("Remove ${product.name}?") },
+        text = { Text("This will delete the item from your catalogue.") },
+        confirmButton = { TextButton(onClick = { viewModel.deleteProduct(product.id); removingProduct = null }) { Text("Remove") } },
+        dismissButton = { TextButton(onClick = { removingProduct = null }) { Text("Cancel") } },
+    ) }
     detailsProduct?.let { product -> AlertDialog(
         onDismissRequest = { detailsProduct = null },
         title = { Text(product.name) },
@@ -331,7 +352,7 @@ fun CatalogueHomeScreen(viewModel: CatalogueHomeViewModel = hiltViewModel()) {
                 product.barcode?.let { Text("Barcode: $it") }
                 product.sku?.let { Text("SKU: $it") }
                 product.description?.let { Text(it) }
-                Text(categoryNames[product.categoryId].orEmpty())
+                Text(categoriesById[product.categoryId]?.name.orEmpty())
                 if (product.favorite) Text("★ Favorite")
                 if (productPriceHistory.isNotEmpty()) {
                     Text("Price history", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -364,7 +385,6 @@ private fun BackupSettingsScreen(
     onRestore: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Card(shape = RoundedCornerShape(18.dp)) {
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -403,10 +423,10 @@ private fun BackupSettingsScreen(
 }
 
 @Composable
-private fun SidebarCategory(name: String, selected: Boolean, image: String?, level: Int = 0, onClick: () -> Unit) {
+private fun SidebarCategory(name: String, selected: Boolean, image: String?, level: Int = 0, onManage: (() -> Unit)? = null, onClick: () -> Unit) {
     val context = LocalContext.current
     Column(
-        Modifier.fillMaxWidth().padding(start = (level * 4).dp).background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = .12f) else MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 10.dp, horizontal = 5.dp),
+        Modifier.fillMaxWidth().padding(start = (level * 4).dp).background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = .12f) else MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp)).combinedClickable(onClick = onClick, onLongClick = onManage, onLongClickLabel = "Manage category").padding(vertical = 10.dp, horizontal = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (image != null) AsyncImage(
@@ -419,7 +439,7 @@ private fun SidebarCategory(name: String, selected: Boolean, image: String?, lev
 }
 
 @Composable
-private fun EmptyCatalogue(onAddCategory: () -> Unit, canEdit: Boolean) {
+private fun EmptyCatalogue(canEdit: Boolean, hasCategories: Boolean) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = 36.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -427,22 +447,33 @@ private fun EmptyCatalogue(onAddCategory: () -> Unit, canEdit: Boolean) {
         Icon(Icons.Rounded.Inventory2, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(42.dp))
         Spacer(Modifier.height(12.dp))
         Text("Nothing on this shelf yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Text(if (canEdit) "Create a category, then add products." else "Switch on Edit to start building your catalogue.", style = MaterialTheme.typography.bodyMedium)
-        if (canEdit) TextButton(onClick = onAddCategory) { Text("Create category") }
+        Text(
+            when {
+                !canEdit -> "Enable Edit Mode in Settings to add items."
+                hasCategories -> "Tap Add product to stock this shelf."
+                else -> "Tap + Add in the sidebar to create your first category."
+            },
+            style = MaterialTheme.typography.bodyMedium,
+        )
     }
 }
 
 @Composable
-private fun ProductCard(product: ProductEntity, categoryName: String, onClick: () -> Unit, onPhotoClick: () -> Unit) {
+private fun ProductCard(product: ProductEntity, categoryName: String, onClick: () -> Unit, onPhotoClick: () -> Unit, onLongClick: (() -> Unit)?) {
     val context = LocalContext.current
-    Card(onClick = onClick, shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.padding(12.dp)) {
+    Card(
+        modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Remove item"),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(10.dp)) {
             if (product.imagePath != null) {
                 AsyncImage(
                     model = java.io.File(context.filesDir, "product-images/${java.io.File(product.imagePath).name}"),
                     contentDescription = "View photo of ${product.name}",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().height(110.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)).clickable(onClick = onPhotoClick),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().height(110.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)).combinedClickable(onClick = onPhotoClick, onLongClick = onLongClick, onLongClickLabel = "Remove item"),
                 )
             } else Box(
                 Modifier.fillMaxWidth().height(110.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)),
@@ -477,6 +508,8 @@ private fun CategoryDialog(
 @Composable
 private fun CategoryNavItem(
     category: CategoryEntity,
+    selected: Boolean,
+    level: Int,
     canEdit: Boolean,
     onOpen: () -> Unit,
     onRename: () -> Unit,
@@ -487,19 +520,17 @@ private fun CategoryNavItem(
     onDelete: () -> Unit,
 ) {
     var expanded by remember(category.id) { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        AssistChip(onClick = onOpen, label = { Text(category.name) })
+    Box {
+        SidebarCategory(category.name, selected, category.imagePath, level,
+            onManage = if (canEdit) ({ expanded = true }) else null, onClick = onOpen)
         if (canEdit) {
-            Box {
-                IconButton(onClick = { expanded = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "Manage ${category.name}") }
-                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                    DropdownMenuItem(text = { Text("Rename") }, onClick = { expanded = false; onRename() })
-                    DropdownMenuItem(text = { Text(if (category.hidden) "Show in navigation" else "Hide from navigation") }, onClick = { expanded = false; onHide() })
-                    DropdownMenuItem(text = { Text("Move up") }, onClick = { expanded = false; onMoveUp() })
-                    DropdownMenuItem(text = { Text("Move down") }, onClick = { expanded = false; onMoveDown() })
-                    DropdownMenuItem(text = { Text("Move to another parent") }, onClick = { expanded = false; onMove() })
-                    DropdownMenuItem(text = { Text("Delete…") }, onClick = { expanded = false; onDelete() })
-                }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                DropdownMenuItem(text = { Text("Rename") }, onClick = { expanded = false; onRename() })
+                DropdownMenuItem(text = { Text(if (category.hidden) "Show in navigation" else "Hide from navigation") }, onClick = { expanded = false; onHide() })
+                DropdownMenuItem(text = { Text("Move up") }, onClick = { expanded = false; onMoveUp() })
+                DropdownMenuItem(text = { Text("Move down") }, onClick = { expanded = false; onMoveDown() })
+                DropdownMenuItem(text = { Text("Move to another parent") }, onClick = { expanded = false; onMove() })
+                DropdownMenuItem(text = { Text("Delete…") }, onClick = { expanded = false; onDelete() })
             }
         }
     }
@@ -570,8 +601,7 @@ private fun subtreeIds(root: String, categories: List<CategoryEntity>): Set<Stri
     return seen
 }
 
-private fun categoryDepth(id: String, categories: List<CategoryEntity>): Int {
-    val byId = categories.associateBy { it.id }
+private fun categoryDepth(id: String, byId: Map<String, CategoryEntity>): Int {
     var depth = 0
     var current = byId[id]
     val visited = mutableSetOf<String>()
@@ -608,7 +638,7 @@ private fun ProductDialog(
 ) {
     val context = LocalContext.current
     var name by remember(product.id) { mutableStateOf(product.name) }
-    var price by remember(product.id) { mutableStateOf(if (product.priceMinor == 0L) "" else BigDecimal.valueOf(product.priceMinor, 2).toPlainString()) }
+    var price by remember(product.id) { mutableStateOf(if (product.name.isBlank()) "" else BigDecimal.valueOf(product.priceMinor, 2).toPlainString()) }
     var description by remember(product.id) { mutableStateOf(product.description.orEmpty()) }
     var notes by remember(product.id) { mutableStateOf(product.notes.orEmpty()) }
     var brand by remember(product.id) { mutableStateOf(product.brand.orEmpty()) }
@@ -625,7 +655,14 @@ private fun ProductDialog(
     var photoError by remember(product.id) { mutableStateOf<String?>(null) }
     var favorite by remember(product.id) { mutableStateOf(product.favorite) }
     var showDeleteConfirmation by remember { mutableStateOf(false) }
+    val minor = remember(price) {
+        price.trim().takeIf { it.matches(Regex("[0-9]+([.][0-9]{0,2})?|[.][0-9]{1,2}")) }
+            ?.toBigDecimalOrNull()?.let { runCatching { it.movePointRight(2).longValueExact() }.getOrNull() }
+    }
+    var importing by remember(product.id) { mutableStateOf(false) }
+    val cancel = { if (imagePath != product.imagePath) onDiscardPhoto(imagePath); onDismiss() }
     val acceptPhoto: (String?) -> Unit = { path ->
+        importing = false
         if (path == null) photoError = "Couldn't save the photo. Please try again."
         else {
             photoError = null
@@ -634,19 +671,19 @@ private fun ProductDialog(
         }
     }
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) onImportPhoto(uri, acceptPhoto)
+        if (uri != null) { importing = true; onImportPhoto(uri, acceptPhoto) }
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
-        if (bitmap != null) onImportBitmap(bitmap, acceptPhoto)
+        if (bitmap != null) { importing = true; onImportBitmap(bitmap, acceptPhoto) }
     }
     LaunchedEffect(product.id) { onLoadAliases(product.id) { aliasesText = it.joinToString("\n"); aliasesLoaded = true } }
     AlertDialog(
-        onDismissRequest = { if (imagePath != product.imagePath) onDiscardPhoto(imagePath); onDismiss() },
+        onDismissRequest = { if (!importing) cancel() },
         title = { Text(if (product.name.isBlank()) "Add product" else "Edit product") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Product name") }, singleLine = true)
-                OutlinedTextField(price, { price = it }, label = { Text("Price (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                OutlinedTextField(price, { price = it }, isError = price.isNotEmpty() && minor == null, supportingText = if (price.isNotEmpty() && minor == null) ({ Text("Enter a price with up to two decimal places.") }) else null, label = { Text("Price (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
                 val isNewProduct = product.name.isBlank()
                 if (!isNewProduct) {
                 OutlinedTextField(description, { description = it }, label = { Text("Description (optional)") })
@@ -664,7 +701,7 @@ private fun ProductDialog(
                     Switch(checked = favorite, onCheckedChange = { favorite = it })
                 }
                 }
-                Box(Modifier.fillMaxWidth().height(150.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)).clickable { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().height(150.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)).clickable(enabled = !importing) { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, contentAlignment = Alignment.Center) {
                     if (imagePath != null) AsyncImage(
                         model = java.io.File(context.filesDir, "product-images/${java.io.File(imagePath!!).name}"),
                         contentDescription = "Product photo preview", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
@@ -674,15 +711,18 @@ private fun ProductDialog(
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    TextButton(onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                    TextButton(enabled = !importing, onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
                         Icon(Icons.Rounded.Add, contentDescription = null)
                         Text(" Choose photo")
                     }
-                    TextButton(onClick = { camera.launch(null) }) {
+                    TextButton(enabled = !importing, onClick = {
+                        try { camera.launch(null) } catch (_: android.content.ActivityNotFoundException) { photoError = "No camera app available. Choose a photo instead." }
+                    }) {
                         Icon(Icons.Rounded.PhotoCamera, contentDescription = null)
                         Text(" Take photo")
                     }
                 }
+                if (importing) Text("Saving photo…")
                 photoError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 if (imagePath != null) TextButton(onClick = { if (imagePath != product.imagePath) onDiscardPhoto(imagePath); imagePath = null }) { Text("Remove photo") }
                 if (!isNewProduct) ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
@@ -693,21 +733,18 @@ private fun ProductDialog(
                         modifier = Modifier.menuAnchor().fillMaxWidth(),
                     )
                     ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                        LazyColumn(Modifier.heightIn(max = 280.dp)) {
-                            items(categories.filter { it.name.contains(categoryQuery, ignoreCase = true) }, key = { it.id }) { category ->
+                        categories.filter { it.name.contains(categoryQuery, ignoreCase = true) }.forEach { category ->
                                 DropdownMenuItem(
                                     text = { Text(category.name) },
                                     onClick = { selectedCategory = category; categoryQuery = ""; expanded = false },
                                 )
-                            }
                         }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(enabled = aliasesLoaded, onClick = {
-                val minor = runCatching { BigDecimal(price).setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact() }.getOrNull()
+            TextButton(enabled = aliasesLoaded && !importing && name.isNotBlank() && minor != null && selectedCategory != null, onClick = {
                 if (name.isNotBlank() && minor != null && minor >= 0 && selectedCategory != null) {
                     onSave(
                         product.copy(
@@ -723,8 +760,8 @@ private fun ProductDialog(
         },
         dismissButton = {
             Row {
-                if (product.name.isNotBlank()) TextButton(onClick = { showDeleteConfirmation = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-                TextButton(onClick = onDismiss) { Text("Cancel") }
+                if (product.name.isNotBlank()) TextButton(enabled = !importing, onClick = { showDeleteConfirmation = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                TextButton(enabled = !importing, onClick = cancel) { Text("Cancel") }
             }
         },
     )

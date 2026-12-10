@@ -49,6 +49,26 @@ class CatalogueBackupRestoreTest {
         target.close()
     }
 
+    @Test fun importedPhotoDecodesAfterItsSourceIsRemoved() = runBlocking {
+        val input = java.io.File.createTempFile("gallery", ".png", context.cacheDir)
+        val store = ProductImageStore(context)
+        var managed: String? = null
+        try {
+            val bitmap = Bitmap.createBitmap(40, 30, Bitmap.Config.ARGB_8888)
+            input.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            bitmap.recycle()
+            managed = store.importImage(android.net.Uri.fromFile(input))
+            assertTrue(input.delete())
+            val decoded = android.graphics.BitmapFactory.decodeFile(requireNotNull(store.file(managed)).path)
+            assertEquals(40, decoded.width)
+            assertEquals(30, decoded.height)
+            decoded.recycle()
+        } finally {
+            store.delete(managed)
+            input.delete()
+        }
+    }
+
     @Test fun managedProductPhotoSurvivesBackupRestoreAndStoreRecreation() = runBlocking {
         val bitmap = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
         val images = ProductImageStore(context)
@@ -63,12 +83,15 @@ class CatalogueBackupRestoreTest {
             sourceRepo.createProduct(product)
             val archive = ByteArrayOutputStream().also { CatalogueBackupService(context, source, images).export(it) }.toByteArray()
 
+            val originalBytes = sourceFile.readBytes()
+            assertTrue(sourceFile.delete())
             val target = Room.inMemoryDatabaseBuilder(context, CatalogueDatabase::class.java).allowMainThreadQueries().build()
             try {
                 val service = CatalogueBackupService(context, target, ProductImageStore(context))
                 service.restore(service.prepareRestore(ByteArrayInputStream(archive)))
                 val restored = target.catalogueDao().allProducts().single()
                 assertEquals(imagePath, restored.imagePath)
+                org.junit.Assert.assertArrayEquals(originalBytes, sourceFile.readBytes())
                 assertTrue("Managed image must remain available after store recreation", requireNotNull(ProductImageStore(context).file(restored.imagePath)).isFile)
             } finally {
                 target.close()

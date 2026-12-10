@@ -25,8 +25,9 @@ class ProductImageStore @Inject constructor(@ApplicationContext private val cont
     suspend fun importImage(uri: Uri): String = withContext(Dispatchers.IO) {
         directory.mkdirs()
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            ?: error("Couldn't open the selected photo.")
+        requireNotNull(context.contentResolver.openInputStream(uri)) { "Couldn't open the selected photo." }.use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        }
         require(bounds.outWidth > 0 && bounds.outHeight > 0) { "The selected file isn't a supported image." }
         val sample = sampleSize(bounds.outWidth, bounds.outHeight, 1600)
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
